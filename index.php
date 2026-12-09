@@ -1,6 +1,7 @@
 <?php
 header('Content-Type: text/plain; charset=utf-8');
 
+// URL থেকে user এবং pass প্যারামিটার নেওয়া হবে
 $user = $_GET['09639224716'] ?? '';
 $pass = $_GET['Shamsul1'] ?? '';
 
@@ -10,7 +11,7 @@ if (empty($user) || empty($pass)) {
 }
 
 // আপনার সঠিক VSM VoIP Panel লিংক
-$base_url = "https://sip.registercamp.com/cp/icc/";
+$base_url = "https://registercamp.com";
 $cookie_file = sys_get_temp_dir() . '/cookie_' . md5($user) . '.txt';
 
 $ch = curl_init();
