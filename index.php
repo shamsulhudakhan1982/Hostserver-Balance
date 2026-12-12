@@ -79,6 +79,7 @@ def build_session_and_fetch():
         form = soup.find("form")
         post_url = LOGIN_URL
         payload = {}
+        hidden_values = {}
 
         if form:
             action = (form.get("action") or "").strip()
@@ -93,13 +94,21 @@ def build_session_and_fetch():
                 val = inp.get("value") or ""
 
                 if inp_type == "hidden":
-                    payload[name] = val or "login"
+                    payload[name] = val
+                    hidden_values[name] = val
                 elif name in ("u", "p") or inp_type == "password":
                     continue
                 elif inp_type == "checkbox":
-                    payload[name] = val or "1"
+                    if inp.has_attr("checked"):
+                        payload[name] = val or "1"
+                elif inp_type == "submit":
+                    payload[name] = val
                 elif inp_type in ("text", "email", "tel"):
                     payload[name] = val
+
+            btn = form.find("button", attrs={"name": True})
+            if btn and btn.get("name"):
+                payload[btn.get("name")] = btn.get("value") or ""
 
         payload["u"] = user
         payload["p"] = password
@@ -127,9 +136,6 @@ def build_session_and_fetch():
         title_match = re.search(r"<title[^>]*>(.*?)</title>", final_html or "", re.I | re.S)
         page_title = re.sub(r"\s+", " ", title_match.group(1)).strip() if title_match else ""
 
-        clean_body = re.sub(r"\s+", " ", BeautifulSoup(final_html or "", "html.parser").get_text(" ", strip=True))
-        snippet = clean_body[:220] if clean_body else ""
-
         debug_info = {
             "login_status": r_login.status_code,
             "post_url": post_url,
@@ -137,8 +143,8 @@ def build_session_and_fetch():
             "final_url": final_url,
             "dash_status": dash_status,
             "page_title": page_title,
+            "hidden_values": hidden_values,
             "cookies_count": len(session.cookies),
-            "snippet": snippet,
         }
 
         if bal:
