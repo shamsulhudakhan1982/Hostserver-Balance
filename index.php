@@ -13,7 +13,7 @@ $voipUser   = trim((string) getenv('VOIP_USER'));
 $voipPass   = trim((string) getenv('VOIP_PASS'));
 $voipCookie = trim((string) getenv('VOIP_COOKIE'));
 
-function send_err(string $msg, int $code = 502, string $format = 'json'): void {
+function send_err(string $msg, int $code = 502, string $format = 'json', array $debug = []): void {
     http_response_code($code);
     if ($format === 'xml') {
         header('Content-Type: application/xml; charset=utf-8');
@@ -21,7 +21,11 @@ function send_err(string $msg, int $code = 502, string $format = 'json'): void {
         echo "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<response>\n  <error>1</error>\n  <balanceString>{$safe}</balanceString>\n</response>";
         exit;
     }
-    echo json_encode(['ok' => false, 'error' => $msg], JSON_UNESCAPED_UNICODE);
+    $payload = ['ok' => false, 'error' => $msg];
+    if (!empty($debug)) {
+        $payload['debug'] = $debug;
+    }
+    echo json_encode($payload, JSON_UNESCAPED_UNICODE);
     exit;
 }
 
@@ -94,9 +98,10 @@ function fetch_url(string $url, ?string $postData = null, ?string $cookie = null
     $body = curl_exec($ch);
     $err  = curl_error($ch);
     $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    $eff  = (string) curl_getinfo($ch, CURLINFO_EFFECTIVE_URL);
     curl_close($ch);
 
-    return [$body === false ? null : (string) $body, $code, $err];
+    return [$body === false ? null : (string) $body, $code, $err, $eff];
 }
 
 if ($voipCookie === '' && ($voipUser === '' || $voipPass === '')) {
@@ -104,9 +109,17 @@ if ($voipCookie === '' && ($voipUser === '' || $voipPass === '')) {
 }
 
 $cookieJar = tempnam(sys_get_temp_dir(), 'voip_jar_');
+$lastCode = 0;
+$lastUrl  = '';
+$lastTitle = '';
 
 if ($voipCookie !== '') {
-    [$dashHtml, $code, $err] = fetch_url($dashboardUrl, null, $voipCookie, $cookieJar, $loginUrl);
+    [$dashHtml, $code, $err, $eff] = fetch_url($dashboardUrl, null, $voipCookie, $cookieJar, $loginUrl);
+    $lastCode = $code;
+    $lastUrl  = $eff;
+    if ($dashHtml && preg_match('/<title[^>]*>(.*?)<\/title>/is', $dashHtml, $tm)) {
+        $lastTitle = trim(preg_replace('/\s+/', ' ', strip_tags($tm[1])));
+    }
     if ($err) {
         if ($cookieJar && file_exists($cookieJar)) @unlink($cookieJar);
         send_err('cURL error: ' . $err, 502, $format);
@@ -125,7 +138,12 @@ if ($voipUser !== '' && $voipPass !== '') {
         'p' => $voipPass,
     ]);
     fetch_url($cpLoginUrl, $postFields, $voipCookie ?: null, $cookieJar, $loginUrl);
-    [$dashHtml, $code, $err] = fetch_url($dashboardUrl, null, $voipCookie ?: null, $cookieJar, $cpLoginUrl);
+    [$dashHtml, $code, $err, $eff] = fetch_url($dashboardUrl, null, $voipCookie ?: null, $cookieJar, $cpLoginUrl);
+    $lastCode = $code;
+    $lastUrl  = $eff;
+    if ($dashHtml && preg_match('/<title[^>]*>(.*?)<\/title>/is', $dashHtml, $tm)) {
+        $lastTitle = trim(preg_replace('/\s+/', ' ', strip_tags($tm[1])));
+    }
 
     if ($cookieJar && file_exists($cookieJar)) {
         @unlink($cookieJar);
@@ -145,4 +163,8 @@ if ($cookieJar && file_exists($cookieJar)) {
     @unlink($cookieJar);
 }
 
-send_err('Session expired or balance not found', 502, $format);
+send_err('Session expired or balance not found', 502, $format, [
+    'http_code'  => $lastCode,
+    'final_url'  => $lastUrl,
+    'page_title' => $lastTitle,
+]);
