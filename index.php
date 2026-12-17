@@ -68,8 +68,10 @@ function fetch_url(string $url, ?string $postData = null, ?string $cookie = null
         'User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
         'Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
         'Accept-Language: en-US,en;q=0.9',
-        'Content-Type: application/x-www-form-urlencoded',
     ];
+    if ($postData !== null) {
+        $headers[] = 'Content-Type: application/x-www-form-urlencoded';
+    }
     if ($cookie) {
         $headers[] = 'Cookie: ' . $cookie;
     }
@@ -111,12 +113,12 @@ if ($voipCookie === '' && ($voipUser === '' || $voipPass === '')) {
 }
 
 $cookieJar = tempnam(sys_get_temp_dir(), 'voip_jar_');
-$lastCode = 0;
-$lastUrl  = '';
+$lastCode  = 0;
+$lastUrl   = '';
 $lastTitle = '';
 
 if ($voipCookie !== '') {
-    [$dashHtml, $code, $err, $eff] = fetch_url($dashboardUrl, null, $voipCookie, $cookieJar, $dashboardUrl);
+    [$dashHtml, $code, $err, $eff] = fetch_url($dashboardUrl, null, $voipCookie, null, $dashboardUrl);
     $lastCode = $code;
     $lastUrl  = $eff;
     if ($dashHtml && preg_match('/<title[^>]*>(.*?)<\/title>/is', $dashHtml, $tm)) {
@@ -134,13 +136,13 @@ if ($voipCookie !== '') {
 }
 
 if ($voipUser !== '' && $voipPass !== '') {
-    fetch_url($loginUrl, null, $voipCookie ?: null, $cookieJar, null);
+    fetch_url($cpLoginUrl, null, null, $cookieJar, $loginUrl);
     $postFields = http_build_query([
         'u' => $voipUser,
         'p' => $voipPass,
     ]);
-    fetch_url($cpLoginUrl, $postFields, $voipCookie ?: null, $cookieJar, $loginUrl);
-    [$dashHtml, $code, $err, $eff] = fetch_url($dashboardUrl, null, $voipCookie ?: null, $cookieJar, $cpLoginUrl);
+    fetch_url($cpLoginUrl, $postFields, null, $cookieJar, $cpLoginUrl);
+    [$dashHtml, $code, $err, $eff] = fetch_url($dashboardUrl, null, null, $cookieJar, $cpLoginUrl);
     $lastCode = $code;
     $lastUrl  = $eff;
     if ($dashHtml && preg_match('/<title[^>]*>(.*?)<\/title>/is', $dashHtml, $tm)) {
