@@ -7,7 +7,7 @@ $format   = isset($_GET['format']) ? strtolower(trim($_GET['format'])) : 'json';
 
 $loginUrl     = 'https://sip.registercamp.com/';
 $cpLoginUrl   = 'https://sip.registercamp.com/cp/login.php';
-$dashboardUrl = 'https://sip.registercamp.com/cp/icc/index.php';
+$dashboardUrl = 'https://sip.registercamp.com/cp/icc/';
 
 $voipUser   = trim((string) getenv('VOIP_USER'));
 $voipPass   = trim((string) getenv('VOIP_PASS'));
