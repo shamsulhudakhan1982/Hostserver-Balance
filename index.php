@@ -33,7 +33,7 @@ def extract_client_balance(html_text: str):
     if not html_text:
         return None
 
-    # Client Balance কার্ডের ভেতরের মান (যেমন: 17.01 BDT)
+    # Client Balance কার্ডের ভেতরের মান (যেমন: 13.78 BDT)
     m_card = re.search(
         r"Client\s*Balance\s*</div>\s*<div[^>]*>\s*([0-9]+(?:\.[0-9]+)?)\s*(?:BDT|৳)?\s*</div>",
         html_text,
@@ -69,7 +69,7 @@ def build_session_and_fetch():
     manual_cookie = os.getenv("VOIP_COOKIE", "").strip()
 
     if not manual_cookie and (not user or not password):
-        return "Login Not Configured", 1, {}
+        return None, 1, {"error": "Login Not Configured"}
 
     session = requests.Session()
     session.headers.update({
@@ -164,4 +164,53 @@ def build_session_and_fetch():
             "login_status": r_login.status_code,
             "cf_mitigated": cf_mitigated,
             "final_url": final_url,
-            "dash
+            "dash_status": dash_status,
+            "page_title": page_title,
+        }
+
+        if bal:
+            return bal, 0, debug_info
+
+        return None, 1, debug_info
+
+    except Exception as exc:
+        return None, 1, {"error": str(exc)}
+
+
+@app.get("/")
+@app.get("/balance")
+def get_balance():
+    username = request.args.get("username", "").strip()
+    fmt = request.args.get("format", "json").strip().lower()
+
+    bal_str, err_code, debug_info = build_session_and_fetch()
+    if err_code != 0 or not bal_str:
+        if fmt == "xml":
+            return xml_response("Session expired or balance not found", error=1), 502
+        return jsonify({
+            "ok": False,
+            "error": "Session expired or balance not found",
+            "debug": debug_info,
+        }), 502
+
+    try:
+        balance_val = float(bal_str)
+    except ValueError:
+        if fmt == "xml":
+            return xml_response(bal_str, error=1), 502
+        return jsonify({"ok": False, "error": f"Invalid balance format: {bal_str}"}), 502
+
+    if fmt == "xml":
+        return xml_response(f"{balance_val:.2f}", error=0)
+
+    return jsonify({
+        "ok": True,
+        "username": username,
+        "balance": balance_val,
+        "currency": "BDT",
+    })
+
+
+if __name__ == "__main__":
+    port = int(os.environ.get("PORT", 5000))
+    app.run(host="0.0.0.0", port=port)
