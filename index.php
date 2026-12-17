@@ -2,24 +2,16 @@
 header('Content-Type: application/json; charset=utf-8');
 header('Access-Control-Allow-Origin: *');
 
-// ── এখানে সরাসরি আপনার ইউজারনেম ও পাসওয়ার্ড বসান ──
-$fallbackUser = '09639224716';
-$fallbackPass = 'Shamsul1';
-// ──────────────────────────────────────────────
+// নিচের দুই লাইনে আপনার আসল ইউজারনেম ও পাসওয়ার্ড লিখুন
+$voipUser = '09639224716';
+$voipPass = 'Shamsul1';
 
-$username = isset($_GET['username']) ? trim($_GET['username']) : $fallbackUser;
+$username = isset($_GET['username']) ? trim($_GET['username']) : $voipUser;
 $format   = isset($_GET['format']) ? strtolower(trim($_GET['format'])) : 'json';
 
 $loginUrl     = 'https://sip.registercamp.com/';
 $cpLoginUrl   = 'https://sip.registercamp.com/cp/login.php';
 $dashboardUrl = 'https://sip.registercamp.com/cp/icc/';
-
-$envUser    = trim((string) getenv('VOIP_USER'));
-$envPass    = trim((string) getenv('VOIP_PASS'));
-$voipCookie = trim((string) getenv('VOIP_COOKIE'));
-
-$voipUser = $envUser !== '' ? $envUser : trim($fallbackUser);
-$voipPass = $envPass !== '' ? $envPass : trim($fallbackPass);
 
 function send_err(string $msg, int $code = 502, string $format = 'json', array $debug = []): void {
     http_response_code($code);
@@ -70,51 +62,7 @@ function parse_balance(?string $html): ?float {
     return null;
 }
 
-function extract_login_payload(?string $html, string $user, string $pass): array {
-    $payload = [];
-    $detectedNames = [];
-
-    if ($html && preg_match_all('/<input\b[^>]*>/i', $html, $matches)) {
-        foreach ($matches[0] as $tag) {
-            if (!preg_match('/\bname\s*=\s*["\']([^"\']+)["\']/i', $tag, $nm)) {
-                continue;
-            }
-            $name = trim($nm[1]);
-            if ($name === '') {
-                continue;
-            }
-            $detectedNames[] = $name;
-
-            $type = 'text';
-            if (preg_match('/\btype\s*=\s*["\']([^"\']+)["\']/i', $tag, $tm)) {
-                $type = strtolower(trim($tm[1]));
-            }
-
-            $val = '';
-            if (preg_match('/\bvalue\s*=\s*["\']([^"\']*)["\']/i', $tag, $vm)) {
-                $val = $vm[1];
-            }
-
-            if ($type === 'hidden') {
-                $payload[$name] = $val;
-            } elseif ($type === 'password') {
-                $payload[$name] = $pass;
-            } elseif (preg_match('/user|login|email|phone|mobile|^u$/i', $name)) {
-                $payload[$name] = $user;
-            } elseif (preg_match('/pass|^p$/i', $name)) {
-                $payload[$name] = $pass;
-            }
-        }
-    }
-
-    if (empty($payload)) {
-        $payload = ['u' => $user, 'p' => $pass];
-    }
-
-    return [$payload, array_values(array_unique($detectedNames))];
-}
-
-function fetch_url(string $url, ?string $postData = null, ?string $cookie = null, ?string $cookieJar = null, ?string $referer = null): array {
+function fetch_url(string $url, ?string $postData, string $cookieJar, ?string $referer): array {
     $ch = curl_init($url);
     $headers = [
         'User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
@@ -123,9 +71,6 @@ function fetch_url(string $url, ?string $postData = null, ?string $cookie = null
     ];
     if ($postData !== null) {
         $headers[] = 'Content-Type: application/x-www-form-urlencoded';
-    }
-    if ($cookie) {
-        $headers[] = 'Cookie: ' . $cookie;
     }
     if ($referer) {
         $headers[] = 'Referer: ' . $referer;
@@ -139,12 +84,9 @@ function fetch_url(string $url, ?string $postData = null, ?string $cookie = null
         CURLOPT_TIMEOUT        => 20,
         CURLOPT_SSL_VERIFYPEER => true,
         CURLOPT_HTTPHEADER     => $headers,
+        CURLOPT_COOKIEJAR      => $cookieJar,
+        CURLOPT_COOKIEFILE     => $cookieJar,
     ]);
-
-    if ($cookieJar) {
-        curl_setopt($ch, CURLOPT_COOKIEJAR, $cookieJar);
-        curl_setopt($ch, CURLOPT_COOKIEFILE, $cookieJar);
-    }
 
     if ($postData !== null) {
         curl_setopt($ch, CURLOPT_POST, true);
@@ -160,68 +102,41 @@ function fetch_url(string $url, ?string $postData = null, ?string $cookie = null
     return [$body === false ? null : (string) $body, $code, $err, $eff];
 }
 
-if ($voipCookie === '' && ($voipUser === '' || $voipPass === '' || $voipUser === 'YOUR_VOIP_USER')) {
-    send_err('Login Not Configured (set credentials in index.php or env)', 500, $format);
+if ($voipUser === '' || $voipPass === '' || $voipUser === 'YOUR_VOIP_USER') {
+    send_err('Please set your username and password in index.php', 500, $format);
 }
 
 $cookieJar = tempnam(sys_get_temp_dir(), 'voip_jar_');
-$lastCode  = 0;
-$lastUrl   = '';
-$lastTitle = '';
-$detectedFields = [];
 
-if ($voipCookie !== '') {
-    [$dashHtml, $code, $err, $eff] = fetch_url($dashboardUrl, null, $voipCookie, null, $dashboardUrl);
-    $lastCode = $code;
-    $lastUrl  = $eff;
-    if ($dashHtml && preg_match('/<title[^>]*>(.*?)<\/title>/is', $dashHtml, $tm)) {
-        $lastTitle = trim(preg_replace('/\s+/', ' ', strip_tags($tm[1])));
-    }
-    if ($err) {
-        if ($cookieJar && file_exists($cookieJar)) @unlink($cookieJar);
-        send_err('cURL error: ' . $err, 502, $format);
-    }
-    $bal = parse_balance($dashHtml);
-    if ($bal !== null) {
-        if ($cookieJar && file_exists($cookieJar)) @unlink($cookieJar);
-        send_ok($bal, $username, $format);
-    }
-}
-
-if ($voipUser !== '' && $voipPass !== '') {
-    [$loginHtml] = fetch_url($cpLoginUrl, null, null, $cookieJar, $loginUrl);
-    [$loginPayload, $detectedFields] = extract_login_payload($loginHtml, $voipUser, $voipPass);
-    $postFields = http_build_query($loginPayload);
-
-    fetch_url($cpLoginUrl, $postFields, null, $cookieJar, $cpLoginUrl);
-    [$dashHtml, $code, $err, $eff] = fetch_url($dashboardUrl, null, null, $cookieJar, $cpLoginUrl);
-    $lastCode = $code;
-    $lastUrl  = $eff;
-    if ($dashHtml && preg_match('/<title[^>]*>(.*?)<\/title>/is', $dashHtml, $tm)) {
-        $lastTitle = trim(preg_replace('/\s+/', ' ', strip_tags($tm[1])));
-    }
-
-    if ($cookieJar && file_exists($cookieJar)) {
-        @unlink($cookieJar);
-    }
-
-    if ($err) {
-        send_err('cURL error: ' . $err, 502, $format);
-    }
-
-    $bal = parse_balance($dashHtml);
-    if ($bal !== null) {
-        send_ok($bal, $username, $format);
-    }
-}
+fetch_url($cpLoginUrl, null, $cookieJar, $loginUrl);
+$postFields = http_build_query([
+    'u'        => $voipUser,
+    'p'        => $voipPass,
+    'remember' => '1',
+]);
+fetch_url($cpLoginUrl, $postFields, $cookieJar, $cpLoginUrl);
+[$dashHtml, $code, $err, $eff] = fetch_url($dashboardUrl, null, $cookieJar, $cpLoginUrl);
 
 if ($cookieJar && file_exists($cookieJar)) {
     @unlink($cookieJar);
 }
 
-send_err('Session expired or balance not found', 502, $format, [
-    'http_code'    => $lastCode,
-    'final_url'    => $lastUrl,
-    'page_title'   => $lastTitle,
-    'login_fields' => $detectedFields,
+if ($err) {
+    send_err('cURL error: ' . $err, 502, $format);
+}
+
+$bal = parse_balance($dashHtml);
+if ($bal !== null) {
+    send_ok($bal, $username, $format);
+}
+
+$title = '';
+if ($dashHtml && preg_match('/<title[^>]*>(.*?)<\/title>/is', $dashHtml, $tm)) {
+    $title = trim(preg_replace('/\s+/', ' ', strip_tags($tm[1])));
+}
+
+send_err('Login did not reach dashboard', 502, $format, [
+    'http_code'  => $code,
+    'final_url'  => $eff,
+    'page_title' => $title,
 ]);
