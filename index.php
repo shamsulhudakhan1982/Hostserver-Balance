@@ -4,7 +4,7 @@ header('Access-Control-Allow-Origin: *');
 
 // নিচের দুই লাইনে আপনার আসল ইউজারনেম ও পাসওয়ার্ড লিখুন
 $voipUser = '09639224716';
-$voipPass = 'Shamsul1';
+$voipPass = 'FeDzqXD$1250';
 
 $username = isset($_GET['username']) ? trim($_GET['username']) : $voipUser;
 $format   = isset($_GET['format']) ? strtolower(trim($_GET['format'])) : 'json';
