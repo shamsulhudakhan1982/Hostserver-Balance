@@ -114,18 +114,18 @@ $postFields = http_build_query([
     'p'        => $voipPass,
     'remember' => '1',
 ]);
-fetch_url($cpLoginUrl, $postFields, $cookieJar, $cpLoginUrl);
-[$dashHtml, $code, $err, $eff] = fetch_url($dashboardUrl, null, $cookieJar, $cpLoginUrl);
+[$loginResHtml, $loginCode, $loginErr, $loginEff] = fetch_url($cpLoginUrl, $postFields, $cookieJar, $cpLoginUrl);
+[$dashHtml, $code, $err, $eff] = fetch_url($dashboardUrl, null, $cookieJar, $loginEff ?: $cpLoginUrl);
 
 if ($cookieJar && file_exists($cookieJar)) {
     @unlink($cookieJar);
 }
 
-if ($err) {
-    send_err('cURL error: ' . $err, 502, $format);
+if ($err || $loginErr) {
+    send_err('cURL error: ' . ($err ?: $loginErr), 502, $format);
 }
 
-$bal = parse_balance($dashHtml);
+$bal = parse_balance($dashHtml) ?? parse_balance($loginResHtml);
 if ($bal !== null) {
     send_ok($bal, $username, $format);
 }
@@ -135,8 +135,15 @@ if ($dashHtml && preg_match('/<title[^>]*>(.*?)<\/title>/is', $dashHtml, $tm)) {
     $title = trim(preg_replace('/\s+/', ' ', strip_tags($tm[1])));
 }
 
+$alertMsg = '';
+if ($loginResHtml && preg_match('/(?:alert|error|invalid|wrong|incorrect)[^<]{0,120}/i', strip_tags($loginResHtml), $am)) {
+    $alertMsg = trim(preg_replace('/\s+/', ' ', $am[0]));
+}
+
 send_err('Login did not reach dashboard', 502, $format, [
-    'http_code'  => $code,
-    'final_url'  => $eff,
-    'page_title' => $title,
+    'http_code'   => $code,
+    'login_code'  => $loginCode,
+    'final_url'   => $eff,
+    'page_title'  => $title,
+    'login_hint'  => $alertMsg,
 ]);
