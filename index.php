@@ -1,216 +1,148 @@
-import os
-import re
-from urllib.parse import urljoin
-from flask import Flask, Response, jsonify, request
-import requests
-from bs4 import BeautifulSoup
+<?php
+header('Content-Type: application/json; charset=utf-8');
+header('Access-Control-Allow-Origin: *');
 
-app = Flask(__name__)
+$username = isset($_GET['username']) ? trim($_GET['username']) : '';
+$format   = isset($_GET['format']) ? strtolower(trim($_GET['format'])) : 'json';
 
-LOGIN_URL = "https://sip.registercamp.com/"
-CP_LOGIN_URL = "https://sip.registercamp.com/cp/login.php"
-DASHBOARD_URL = "https://sip.registercamp.com/cp/icc/"
+$loginUrl     = 'https://sip.registercamp.com/';
+$cpLoginUrl   = 'https://sip.registercamp.com/cp/login.php';
+$dashboardUrl = 'https://sip.registercamp.com/cp/icc/';
 
+$voipUser   = trim((string) getenv('VOIP_USER'));
+$voipPass   = trim((string) getenv('VOIP_PASS'));
+$voipCookie = trim((string) getenv('VOIP_COOKIE'));
 
-def xml_response(balance_string: str, error: int = 0) -> Response:
-    safe_balance = (
-        balance_string.replace("&", "&amp;")
-        .replace("<", "&lt;")
-        .replace(">", "&gt;")
-        .replace('"', "&quot;")
-    )
-    xml = (
-        '<?xml version="1.0" encoding="UTF-8"?>\n'
-        "<response>\n"
-        f"  <error>{error}</error>\n"
-        f"  <balanceString>{safe_balance}</balanceString>\n"
-        "</response>"
-    )
-    return Response(xml, mimetype="application/xml; charset=utf-8")
+function send_err(string $msg, int $code = 502, string $format = 'json'): void {
+    http_response_code($code);
+    if ($format === 'xml') {
+        header('Content-Type: application/xml; charset=utf-8');
+        $safe = htmlspecialchars($msg, ENT_XML1 | ENT_QUOTES, 'UTF-8');
+        echo "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<response>\n  <error>1</error>\n  <balanceString>{$safe}</balanceString>\n</response>";
+        exit;
+    }
+    echo json_encode(['ok' => false, 'error' => $msg], JSON_UNESCAPED_UNICODE);
+    exit;
+}
 
+function send_ok(float $balance, string $username, string $format = 'json'): void {
+    if ($format === 'xml') {
+        header('Content-Type: application/xml; charset=utf-8');
+        $safe = htmlspecialchars(number_format($balance, 2, '.', ''), ENT_XML1 | ENT_QUOTES, 'UTF-8');
+        echo "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<response>\n  <error>0</error>\n  <balanceString>{$safe}</balanceString>\n</response>";
+        exit;
+    }
+    echo json_encode([
+        'ok'       => true,
+        'username' => $username,
+        'balance'  => $balance,
+        'currency' => 'BDT'
+    ], JSON_UNESCAPED_UNICODE);
+    exit;
+}
 
-def extract_client_balance(html_text: str):
-    if not html_text:
-        return None
+function parse_balance(?string $html): ?float {
+    if (!$html) {
+        return null;
+    }
+    if (preg_match('/Client\s*Balance\s*<\/div>\s*<div[^>]*>\s*([0-9]+(?:\.[0-9]+)?)\s*(?:BDT|৳)?/is', $html, $m)) {
+        return (float) $m[1];
+    }
+    if (preg_match('/Client\s*Balance.*?([0-9]+(?:\.[0-9]+)?)\s*(?:BDT|৳)/is', $html, $m)) {
+        return (float) $m[1];
+    }
+    $text = preg_replace('/\s+/', ' ', strip_tags($html));
+    if (preg_match('/Client\s*Balance\s*(?:is|:|-)?\s*([0-9]+(?:\.[0-9]+)?)\s*(?:BDT|৳)?/i', $text, $m)) {
+        return (float) $m[1];
+    }
+    return null;
+}
 
-    # Client Balance কার্ডের ভেতরের মান (যেমন: 13.78 BDT)
-    m_card = re.search(
-        r"Client\s*Balance\s*</div>\s*<div[^>]*>\s*([0-9]+(?:\.[0-9]+)?)\s*(?:BDT|৳)?\s*</div>",
-        html_text,
-        re.I | re.S,
-    )
-    if m_card:
-        return m_card.group(1)
+function fetch_url(string $url, ?string $postData = null, ?string $cookie = null, ?string $cookieJar = null, ?string $referer = null): array {
+    $ch = curl_init($url);
+    $headers = [
+        'User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+        'Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+        'Accept-Language: en-US,en;q=0.9',
+    ];
+    if ($cookie) {
+        $headers[] = 'Cookie: ' . $cookie;
+    }
+    if ($referer) {
+        $headers[] = 'Referer: ' . $referer;
+    }
 
-    m_html = re.search(
-        r"Client\s*Balance.*?(?:fs-3|fw-bold|<div[^>]*>)\s*([0-9]+(?:\.[0-9]+)?)\s*(?:BDT|৳)?",
-        html_text,
-        re.I | re.S,
-    )
-    if m_html:
-        return m_html.group(1)
+    curl_setopt_array($ch, [
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_FOLLOWLOCATION => true,
+        CURLOPT_MAXREDIRS      => 6,
+        CURLOPT_TIMEOUT        => 20,
+        CURLOPT_SSL_VERIFYPEER => true,
+        CURLOPT_HTTPHEADER     => $headers,
+    ]);
 
-    soup = BeautifulSoup(html_text, "html.parser")
-    full_text = re.sub(r"\s+", " ", soup.get_text(" ", strip=True))
-    m_txt = re.search(
-        r"Client\s*Balance\s*(?:is|:|-)?\s*([0-9]+(?:\.[0-9]+)?)\s*(?:BDT|৳)?",
-        full_text,
-        re.I,
-    )
-    if m_txt:
-        return m_txt.group(1)
+    if ($cookieJar) {
+        curl_setopt($ch, CURLOPT_COOKIEJAR, $cookieJar);
+        curl_setopt($ch, CURLOPT_COOKIEFILE, $cookieJar);
+    }
 
-    return None
+    if ($postData !== null) {
+        curl_setopt($ch, CURLOPT_POST, true);
+        curl_setopt($ch, CURLOPT_POSTFIELDS, $postData);
+    }
 
+    $body = curl_exec($ch);
+    $err  = curl_error($ch);
+    $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    curl_close($ch);
 
-def build_session_and_fetch():
-    user = os.getenv("VOIP_USER", "").strip()
-    password = os.getenv("VOIP_PASS", "").strip()
-    manual_cookie = os.getenv("VOIP_COOKIE", "").strip()
+    return [$body === false ? null : (string) $body, $code, $err];
+}
 
-    if not manual_cookie and (not user or not password):
-        return None, 1, {"error": "Login Not Configured"}
+if ($voipCookie === '' && ($voipUser === '' || $voipPass === '')) {
+    send_err('Login Not Configured (set VOIP_COOKIE or VOIP_USER & VOIP_PASS)', 500, $format);
+}
 
-    session = requests.Session()
-    session.headers.update({
-        "User-Agent": (
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-            "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
-        ),
-        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
-        "Accept-Language": "en-US,en;q=0.9",
-        "Origin": "https://sip.registercamp.com",
-    })
+$cookieJar = tempnam(sys_get_temp_dir(), 'voip_jar_');
 
-    if manual_cookie:
-        session.headers["Cookie"] = manual_cookie
+if ($voipCookie !== '') {
+    [$dashHtml, $code, $err] = fetch_url($dashboardUrl, null, $voipCookie, $cookieJar, $loginUrl);
+    if ($err) {
+        if ($cookieJar && file_exists($cookieJar)) @unlink($cookieJar);
+        send_err('cURL error: ' . $err, 502, $format);
+    }
+    $bal = parse_balance($dashHtml);
+    if ($bal !== null) {
+        if ($cookieJar && file_exists($cookieJar)) @unlink($cookieJar);
+        send_ok($bal, $username, $format);
+    }
+}
 
-    try:
-        r_login = session.get(LOGIN_URL, timeout=20)
-        r_login.raise_for_status()
+if ($voipUser !== '' && $voipPass !== '') {
+    fetch_url($loginUrl, null, $voipCookie ?: null, $cookieJar, null);
+    $postFields = http_build_query([
+        'u' => $voipUser,
+        'p' => $voipPass,
+    ]);
+    fetch_url($cpLoginUrl, $postFields, $voipCookie ?: null, $cookieJar, $loginUrl);
+    [$dashHtml, $code, $err] = fetch_url($dashboardUrl, null, $voipCookie ?: null, $cookieJar, $cpLoginUrl);
 
-        soup = BeautifulSoup(r_login.text, "html.parser")
-        form = soup.find("form")
-        post_url = LOGIN_URL
-        payload = {}
+    if ($cookieJar && file_exists($cookieJar)) {
+        @unlink($cookieJar);
+    }
 
-        if form:
-            action = (form.get("action") or "").strip()
-            if action and action != "#":
-                post_url = urljoin(LOGIN_URL, action)
+    if ($err) {
+        send_err('cURL error: ' . $err, 502, $format);
+    }
 
-            for inp in form.find_all("input"):
-                name = inp.get("name")
-                if not name:
-                    continue
-                inp_type = (inp.get("type") or "text").lower()
-                val = inp.get("value") or ""
+    $bal = parse_balance($dashHtml);
+    if ($bal !== null) {
+        send_ok($bal, $username, $format);
+    }
+}
 
-                if inp_type == "hidden":
-                    payload[name] = val or "login"
-                elif name in ("u", "p") or inp_type == "password":
-                    continue
-                elif inp_type == "checkbox":
-                    payload[name] = val or "1"
-                elif inp_type in ("submit", "text", "email", "tel"):
-                    payload[name] = val
+if ($cookieJar && file_exists($cookieJar)) {
+    @unlink($cookieJar);
+}
 
-            btn = form.find("button", attrs={"name": True})
-            if btn and btn.get("name"):
-                payload[btn.get("name")] = btn.get("value") or ""
-
-        if user and password:
-            payload["u"] = user
-            payload["p"] = password
-
-        targets = [post_url]
-        if CP_LOGIN_URL not in targets:
-            targets.append(CP_LOGIN_URL)
-
-        bal = None
-        final_html = ""
-        final_url = ""
-        dash_status = 0
-        cf_mitigated = "cf-mitigated" in {k.lower(): v for k, v in r_login.headers.items()}
-
-        for target in targets:
-            if user and password:
-                r_post = session.post(
-                    target,
-                    data=payload,
-                    headers={"Referer": LOGIN_URL},
-                    timeout=20,
-                    allow_redirects=True,
-                )
-                bal = extract_client_balance(r_post.text)
-                final_html = r_post.text
-                final_url = str(r_post.url)
-                dash_status = r_post.status_code
-
-            if not bal:
-                r_dash = session.get(DASHBOARD_URL, headers={"Referer": target}, timeout=20)
-                dash_status = r_dash.status_code
-                final_url = str(r_dash.url)
-                final_html = r_dash.text
-                bal = extract_client_balance(final_html)
-
-            if bal:
-                break
-
-        title_match = re.search(r"<title[^>]*>(.*?)</title>", final_html or "", re.I | re.S)
-        page_title = re.sub(r"\s+", " ", title_match.group(1)).strip() if title_match else ""
-
-        debug_info = {
-            "login_status": r_login.status_code,
-            "cf_mitigated": cf_mitigated,
-            "final_url": final_url,
-            "dash_status": dash_status,
-            "page_title": page_title,
-        }
-
-        if bal:
-            return bal, 0, debug_info
-
-        return None, 1, debug_info
-
-    except Exception as exc:
-        return None, 1, {"error": str(exc)}
-
-
-@app.get("/")
-@app.get("/balance")
-def get_balance():
-    username = request.args.get("username", "").strip()
-    fmt = request.args.get("format", "json").strip().lower()
-
-    bal_str, err_code, debug_info = build_session_and_fetch()
-    if err_code != 0 or not bal_str:
-        if fmt == "xml":
-            return xml_response("Session expired or balance not found", error=1), 502
-        return jsonify({
-            "ok": False,
-            "error": "Session expired or balance not found",
-            "debug": debug_info,
-        }), 502
-
-    try:
-        balance_val = float(bal_str)
-    except ValueError:
-        if fmt == "xml":
-            return xml_response(bal_str, error=1), 502
-        return jsonify({"ok": False, "error": f"Invalid balance format: {bal_str}"}), 502
-
-    if fmt == "xml":
-        return xml_response(f"{balance_val:.2f}", error=0)
-
-    return jsonify({
-        "ok": True,
-        "username": username,
-        "balance": balance_val,
-        "currency": "BDT",
-    })
-
-
-if __name__ == "__main__":
-    port = int(os.environ.get("PORT", 5000))
-    app.run(host="0.0.0.0", port=port)
+send_err('Session expired or balance not found', 502, $format);
